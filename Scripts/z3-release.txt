@@ -1,0 +1,10 @@
+# The official Z3 release this package carries, and the zip each platform's library comes from.
+# Every zip is at https://github.com/Z3Prover/z3/releases/download/z3-<version>/<zip>
+# Z3 publishes no checksums: each SHA-256 is from the packager's own download.
+
+version 5.3.3
+
+# platform     zip                               SHA-256
+macos-arm64    z3-5.3.3-arm64-osx-13.3.zip       6957e6c75266d7ca8fa77030e86e83d78624567dcdf34cc11f4192fdc6f93c6b
+linux-arm64    z3-5.3.3-arm64-glibc-2.38.zip     d4586e12af2609499e07d615ac578256125b19f396f0d6ca358fe7b22988bcec
+linux-x64      z3-5.3.3-x64-glibc-2.39.zip       d56f60b06f432f33de5810f7f1a384a339131f361e2d54d08ea83eea14326880

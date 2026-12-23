@@ -1,56 +1,95 @@
 name: Release
 
+# Builds the bundle from Scripts/z3-release.txt, proves it on each platform it is for, and only
+# then tags and publishes it.
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: "Z3 version, e.g. 5.3.3 (also the tag this release gets)"
+      tag:
+        description: "The tag this release gets: the Z3 version, e.g. 5.3.4, or that and a suffix when the same Z3 is packaged again, e.g. 5.3.3-linux.1"
         required: true
-      sha256:
-        description: "SHA-256 of the official Z3 zip"
-        required: true
-      zip_name:
-        description: "File name of the official zip (default z3-<version>-arm64-osx-13.3.zip)"
-        required: false
-        default: ""
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    runs-on: macos-latest
+  build:
+    runs-on: macos-26
     env:
-      VERSION: ${{ inputs.version }}
-      SHA256: ${{ inputs.sha256 }}
-      ZIP_NAME: ${{ inputs.zip_name }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check the tag
+        run: |
+          version=$(awk '$1 == "version" { print $2 }' Scripts/z3-release.txt)
+          suffix='-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*'
+          [[ $TAG == "$version" || ( $TAG == "$version"-* && ${TAG#"$version"} =~ ^${suffix}$ ) ]] \
+            || { echo "the tag must be $version, or $version-<suffix>"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "tag $TAG already exists"; exit 1
+          fi
+
+      - name: Build
+        run: Scripts/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle
+          path: build/
+          if-no-files-found: error
+
+  smoke:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - name: macOS arm64
+            runner: macos-26
+          - name: Linux arm64
+            runner: ubuntu-24.04-arm
+            container: swift:6.4-noble
+          - name: Linux x64
+            runner: ubuntu-24.04
+            container: swift:6.4-noble
+    name: Smoke test, ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundle
+          path: build
+
+      - name: Build and run a package that depends on it
+        run: Scripts/smoke-test.sh
+
+  release:
+    needs: smoke
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Check inputs
-        run: |
-          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must look like 5.3.3"; exit 1; }
-          [[ $SHA256 =~ ^[0-9a-f]{64}$ ]] || { echo "sha256 must be 64 lowercase hex digits"; exit 1; }
-          [[ -z $ZIP_NAME || $ZIP_NAME =~ ^[A-Za-z0-9._-]+\.zip$ ]] || { echo "bad zip name"; exit 1; }
-          if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
-            echo "tag $VERSION already exists"; exit 1
-          fi
-
-      - name: Build
-        run: |
-          if [[ -n $ZIP_NAME ]]; then
-            Scripts/build.sh "$VERSION" "$SHA256" "$ZIP_NAME"
-          else
-            Scripts/build.sh "$VERSION" "$SHA256"
-          fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundle
+          path: build
 
       - name: Point Package.swift at the release
         run: |
           checksum=$(cat build/checksum.txt)
-          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/CZ3.xcframework.zip"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/CZ3.artifactbundle.zip"
           URL="$url" CHECKSUM="$checksum" perl -pi -e '
             s{url: "[^"]*"}{url: "$ENV{URL}"};
             s{checksum: "[^"]*"}{checksum: "$ENV{CHECKSUM}"};
@@ -64,16 +103,18 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Package.swift
-          git commit -m "Z3 $VERSION"
-          git tag "$VERSION"
+          git diff --cached --quiet || git commit -m "Z3 $TAG"
+          git tag "$TAG"
           git push origin "HEAD:${GITHUB_REF_NAME}"
-          git push origin "refs/tags/$VERSION"
+          git push origin "refs/tags/$TAG"
 
       - name: Create the release
         run: |
-          zip_name=${ZIP_NAME:-z3-${VERSION}-arm64-osx-13.3.zip}
-          checksum=$(cat build/checksum.txt)
-          notes="Z3 ${VERSION} for macOS arm64, from https://github.com/Z3Prover/z3/releases/download/z3-${VERSION}/${zip_name}
-          Official zip SHA-256: ${SHA256}
-          SwiftPM checksum: ${checksum}"
-          gh release create "$VERSION" build/CZ3.xcframework.zip --title "Z3 $VERSION" --notes "$notes" --verify-tag
+          version=$(awk '$1 == "version" { print $2 }' Scripts/z3-release.txt)
+          notes="Z3 ${version} for macOS arm64, Linux arm64 and Linux x64, from https://github.com/Z3Prover/z3/releases/tag/z3-${version}
+
+          The official zips and their SHA-256:
+          $(awk 'NF == 3 && $1 !~ /^#/ { print "- " $2 ": " $3 }' Scripts/z3-release.txt)
+
+          SwiftPM checksum: $(cat build/checksum.txt)"
+          gh release create "$TAG" build/CZ3.artifactbundle.zip --title "Z3 $TAG" --notes "$notes" --verify-tag

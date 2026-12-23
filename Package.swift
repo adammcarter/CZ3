@@ -1,19 +1,20 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.2
 import PackageDescription
 
 let package = Package(
   name: "CZ3",
   platforms: [
-    .macOS(.v13),
+    .macOS("13.3"),
   ],
   products: [
     .library(name: "CZ3", targets: ["CZ3"]),
   ],
   targets: [
+    // One bundle that holds Z3's static library for macOS arm64, Linux arm64 and Linux x64.
     .binaryTarget(
       name: "CZ3",
-      url: "https://github.com/adammcarter/CZ3/releases/download/5.3.3/CZ3.xcframework.zip",
-      checksum: "0771581303a568cdb4fe9b88f19f1c5a17b5d2fb83b582efbf56a815d1d70edc"
+      url: "https://github.com/adammcarter/CZ3/releases/download/5.3.3-linux.1/CZ3.artifactbundle.zip",
+      checksum: "d5ad3c82b3da925a309fc1aa33e2f136445469ea3086006558956beb4f154513"
     ),
   ]
 )
